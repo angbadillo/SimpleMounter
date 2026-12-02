@@ -64,8 +64,9 @@ A sky-blue drive icon appears in the menu bar.
   (change polling) and up to 15 min on SFTP/FTP (directory cache lifetime).
 - The app is ad-hoc signed. On first launch on another Mac, right-click → Open, or allow it
   under System Settings → Privacy & Security.
-- Versioning: releases are numbered `0.MMDD` from the build date (e.g. `0.0707` for
-  July 7). `package.sh` stamps it automatically — don't edit versions by hand.
+- Versioning: releases are numbered `0.MMDD` from the build date (e.g. `0.1202` for
+  December 2 — the current release). `package.sh` stamps it automatically — don't edit
+  versions by hand.
 
 ## Movistar Cloud / O2 Cloud (Spain)
 
