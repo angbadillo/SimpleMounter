@@ -80,7 +80,9 @@ translates WebDAV ↔ Movistar's private API:
 2. In SimpleMounter: **Add connection… → WebDAV**, URL `http://localhost:5050`,
    the user/password you set in the proxy, server type **ownCloud**.
 
-The proxy keeps the Movistar session alive; note Movistar caps single files at 4 GB.
+The proxy keeps the Movistar session alive; note Movistar caps single files at 4 GB,
+and **Docker and the proxy must stay running** for the volume to work — if you don't
+want a background service, there is currently no way to mount Movistar Cloud.
 A native `movistarcloud` backend for rclone is
 [in progress](https://github.com/rclone/rclone/pull/9191) — once it ships, the proxy
 won't be needed.
