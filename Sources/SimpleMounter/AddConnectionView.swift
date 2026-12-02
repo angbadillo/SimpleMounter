@@ -39,9 +39,27 @@ enum FtpSecurity: String, CaseIterable, Identifiable {
     }
 }
 
+/// Variante de servidor WebDAV: rclone adapta el protocolo según el proveedor.
+enum WebDavVendor: String, CaseIterable, Identifiable {
+    case nextcloud, owncloud, sharepoint, other
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .nextcloud:  return "Nextcloud"
+        case .owncloud:   return "ownCloud"
+        case .sharepoint: return "SharePoint"
+        case .other:      return "Other / generic"
+        }
+    }
+    static func from(fields: [String: String]) -> WebDavVendor {
+        WebDavVendor(rawValue: fields["vendor"] ?? "") ?? .other
+    }
+}
+
 let serviceTypes = [
     ServiceType(id: "sftp",     label: "SFTP",         symbol: "server.rack",           defaultPort: "22"),
     ServiceType(id: "ftp",      label: "FTP",          symbol: "folder.badge.gearshape", defaultPort: "21"),
+    ServiceType(id: "webdav",   label: "WebDAV",       symbol: "globe",                 defaultPort: ""),
     ServiceType(id: "drive",    label: "Google Drive", symbol: "externaldrive.badge.icloud", defaultPort: ""),
     ServiceType(id: "onedrive", label: "OneDrive",     symbol: "cloud",                 defaultPort: "")
 ]
@@ -58,12 +76,14 @@ struct AddConnectionView: View {
     @State private var password = ""
     @State private var ftpSecurity: FtpSecurity = .explicit
     @State private var noCertCheck = false
+    @State private var webdavVendor: WebDavVendor = .other
     @State private var connecting = false
     @State private var errorText: String?
 
     private var canSave: Bool {
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if selected.isOAuth { return true }
+        if selected.id == "webdav" { return !host.isEmpty }   // user puede ser vacío
         return !host.isEmpty && !user.isEmpty
     }
 
@@ -95,6 +115,15 @@ struct AddConnectionView: View {
             if selected.isOAuth {
                 Text("Your browser will open to authorize the account. Come back here when you’re done.")
                     .font(.system(size: 12)).foregroundColor(.secondary)
+            } else if selected.id == "webdav" {
+                TextField("URL  ·  e.g. https://cloud.example.com/remote.php/webdav",
+                          text: $host)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Username (optional)", text: $user).textFieldStyle(.roundedBorder)
+                SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
+                Picker("Server type", selection: $webdavVendor) {
+                    ForEach(WebDavVendor.allCases) { Text($0.label).tag($0) }
+                }
             } else {
                 TextField("Host  ·  e.g. 192.168.1.10", text: $host).textFieldStyle(.roundedBorder)
                 HStack {
@@ -141,13 +170,14 @@ struct AddConnectionView: View {
             }
         }
         .padding(20)
-        .frame(width: 380)
+        .frame(width: 440)
     }
 
     private var namePlaceholder: String {
         switch selected.id {
         case "drive":    return "Name (e.g. Work Drive)"
         case "onedrive": return "Name (e.g. Personal OneDrive)"
+        case "webdav":   return "Name (e.g. Nextcloud)"
         default:         return "Name (e.g. Home server)"
         }
     }
@@ -168,9 +198,12 @@ struct AddConnectionView: View {
                 if ok { onClose() } else { errorText = err ?? "Authorization failed." }
             }
         } else {
-            let extra = selected.id == "ftp" ? ftpSecurity.options(noCertCheck: noCertCheck) : [:]
+            var extra: [String: String] = [:]
+            if selected.id == "ftp" { extra = ftpSecurity.options(noCertCheck: noCertCheck) }
+            if selected.id == "webdav" { extra = ["vendor": webdavVendor.rawValue] }
             let r = manager.createBasic(name: cleanName, type: selected.id,
-                                        host: host, user: user, port: port, password: password,
+                                        host: host.trimmingCharacters(in: .whitespaces),
+                                        user: user, port: port, password: password,
                                         extra: extra)
             if r.ok { onClose() } else { errorText = r.error ?? "Couldn’t create the connection." }
         }

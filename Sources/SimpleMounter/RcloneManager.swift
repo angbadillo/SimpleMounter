@@ -13,6 +13,7 @@ struct Remote: Identifiable {
         case "onedrive": return "OneDrive"
         case "sftp":     return "SFTP"
         case "ftp":      return "FTP"
+        case "webdav":   return "WebDAV"
         default:         return type
         }
     }
@@ -58,7 +59,39 @@ final class RcloneManager {
 
     // MARK: - Lectura
 
+    /// Caché de remotes: abrir el menú no debe lanzar un proceso rclone cada vez
+    /// (se nota como retardo al desplegar). Se invalida al crear/borrar/renombrar y,
+    /// por si rclone.conf cambió desde fuera, cada lectura cacheada dispara un
+    /// refresco en segundo plano (stale-while-revalidate).
+    private var remotesCache: [Remote]?
+    private var refreshingRemotes = false
+
     func listRemotes() -> [Remote] {
+        if let cached = remotesCache {
+            refreshRemotesInBackground()
+            return cached
+        }
+        let fresh = fetchRemotes()
+        remotesCache = fresh
+        return fresh
+    }
+
+    private func invalidateRemotes() { remotesCache = nil }
+
+    private func refreshRemotesInBackground() {
+        guard !refreshingRemotes else { return }
+        refreshingRemotes = true
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            let fresh = self.fetchRemotes()
+            DispatchQueue.main.async {
+                self.refreshingRemotes = false
+                self.remotesCache = fresh
+            }
+        }
+    }
+
+    private func fetchRemotes() -> [Remote] {
         guard let out = runCapturing(args: ["config", "dump"]),
               let data = out.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -109,16 +142,31 @@ final class RcloneManager {
         return nil
     }
 
-    /// Crea un remote SFTP/FTP. La contraseña nunca viaja como argumento de proceso
-    /// (los argumentos son visibles en `ps`): se guarda aparte vía storePassword.
+    /// WebDAV se identifica por URL completa, no por host+puerto.
+    private func validateURL(_ url: String) -> String? {
+        let u = url.lowercased()
+        guard u.hasPrefix("https://") || u.hasPrefix("http://") else {
+            return "The URL must start with http:// or https://."
+        }
+        return nil
+    }
+
+    /// Crea un remote SFTP/FTP/WebDAV. La contraseña nunca viaja como argumento de
+    /// proceso (los argumentos son visibles en `ps`): se guarda aparte vía storePassword.
+    /// Para WebDAV, `host` es la URL completa (https://…).
     @discardableResult
     func createBasic(name: String, type: String, host: String, user: String,
                      port: String, password: String,
                      extra: [String: String] = [:]) -> (ok: Bool, error: String?) {
         if let err = validate(name: name, host: host) { return (false, err) }
-        var args = ["config", "create", name, type, "--non-interactive",
-                    "host=\(host)", "user=\(user)"]
-        if !port.isEmpty { args.append("port=\(port)") }
+        var args = ["config", "create", name, type, "--non-interactive"]
+        if type == "webdav" {
+            if let err = validateURL(host) { return (false, err) }
+            args += ["url=\(host)", "user=\(user)"]
+        } else {
+            args += ["host=\(host)", "user=\(user)"]
+            if !port.isEmpty { args.append("port=\(port)") }
+        }
         for (k, v) in extra { args.append("\(k)=\(v)") }
         let (out, code) = runCapturingWithStatus(args: args)
         guard code == 0 else { return (false, out) }
@@ -129,6 +177,7 @@ final class RcloneManager {
                 return r
             }
         }
+        invalidateRemotes()
         onChange?()
         // SFTP nace seguro: fijamos la clave del host en segundo plano (sin bloquear la UI).
         if type == "sftp" {
@@ -214,6 +263,7 @@ final class RcloneManager {
             if !ok && deleteOnFailure { _ = self.runCapturing(args: ["config", "delete", name]) }
             DispatchQueue.main.async {
                 self.inProgress.remove(name)
+                self.invalidateRemotes()
                 self.onChange?()
                 completion(ok, ok ? nil : out)
             }
@@ -224,6 +274,7 @@ final class RcloneManager {
         if isMounted(name) { unmount(name) }
         _ = runCapturing(args: ["config", "delete", name])
         Settings.shared.toggleAutoMount(name, on: false)
+        invalidateRemotes()
         onChange?()
     }
 
@@ -271,14 +322,9 @@ final class RcloneManager {
         return res
     }
 
-    /// Datos para precargar el formulario de edición (SFTP/FTP).
-    func details(_ name: String) -> (host: String, user: String, port: String) {
-        let f = configFields(name)
-        return (f["host"] ?? "", f["user"] ?? "", f["port"] ?? "")
-    }
-
-    /// Guarda la edición de una conexión. Para SFTP/FTP edita host/user/port y,
-    /// si `newPassword` no está vacío, también la contraseña. Renombra si cambia el nombre.
+    /// Guarda la edición de una conexión. Para SFTP/FTP edita host/user/port, para
+    /// WebDAV url/user y, si `newPassword` no está vacío, también la contraseña.
+    /// Renombra si cambia el nombre.
     /// Para OAuth solo permite renombrar (la re-autorización se hace con Reconectar).
     func saveEdit(original: Remote, newName: String, host: String, user: String,
                   port: String, newPassword: String,
@@ -287,6 +333,7 @@ final class RcloneManager {
         if let err = validate(name: newName, host: original.isOAuth ? nil : host) {
             return (false, err)
         }
+        if original.type == "webdav", let err = validateURL(host) { return (false, err) }
         let oldHost = original.isOAuth ? "" : (configFields(original.name)["host"] ?? "")
 
         if newName != original.name {
@@ -304,8 +351,12 @@ final class RcloneManager {
         }
 
         if !original.isOAuth {
-            var args = ["config", "update", newName,
-                        "host=\(host)", "user=\(user)", "port=\(port)"]
+            var args = ["config", "update", newName]
+            if original.type == "webdav" {
+                args += ["url=\(host)", "user=\(user)"]
+            } else {
+                args += ["host=\(host)", "user=\(user)", "port=\(port)"]
+            }
             for (k, v) in extra { args.append("\(k)=\(v)") }
             let (out, code) = runCapturingWithStatus(args: args)
             if code != 0 { return (false, out) }
@@ -321,6 +372,7 @@ final class RcloneManager {
                 }
             }
         }
+        invalidateRemotes()
         onChange?()
         return (true, nil)
     }
@@ -535,8 +587,12 @@ final class RcloneManager {
         else { return nil }
         // Traducir los fallos más comunes a algo entendible.
         let lower = line.lowercased()
-        if lower.contains("no supported methods") || lower.contains("unable to authenticate") {
+        if lower.contains("no supported methods") || lower.contains("unable to authenticate")
+            || lower.contains("401") || lower.contains("unauthorized") {
             return "Incorrect username or password."
+        }
+        if lower.contains("403") || lower.contains("forbidden") {
+            return "The server refused access (check permissions or the URL)."
         }
         if lower.contains("connection reset") || lower.contains("i/o timeout") || lower.contains("no route") {
             return "Couldn’t reach the server (check the network or VPN)."
@@ -598,7 +654,9 @@ final class RcloneManager {
             return ("couldn’t run rclone: \(error.localizedDescription)", -1)
         }
         if let stdin, let inPipe {
-            inPipe.fileHandleForWriting.write(Data(stdin.utf8))
+            // write(contentsOf:) lanza error recuperable si el proceso murió ya
+            // (la variante antigua write(_:) abortaría la app con una excepción).
+            try? inPipe.fileHandleForWriting.write(contentsOf: Data(stdin.utf8))
             try? inPipe.fileHandleForWriting.close()
         }
         // Si el proceso excede el tiempo, se termina (y se mata si ignora SIGTERM):

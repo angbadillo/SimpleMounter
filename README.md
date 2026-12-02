@@ -7,9 +7,9 @@
 
 # SimpleMounter
 
-A lightweight macOS menu-bar app to mount **SFTP, FTP/FTPS, OneDrive and Google Drive**
-as volumes in Finder, powered by [rclone](https://rclone.org) and its built-in NFS mount
-(no macFUSE, no kernel extension, no reboot).
+A lightweight macOS menu-bar app to mount **SFTP, FTP/FTPS, WebDAV, OneDrive and Google
+Drive** as volumes in Finder, powered by [rclone](https://rclone.org) and its built-in NFS
+mount (no macFUSE, no kernel extension, no reboot).
 
 SimpleMounter is **freeware**, created by **Buscarruidos** in 2026.
 
@@ -18,6 +18,7 @@ SimpleMounter is **freeware**, created by **Buscarruidos** in 2026.
 - One-click mount / unmount, "Open in Finder", and per-connection logs
 - Native **Add connection** form — no Terminal needed
   - SFTP / FTP / FTPS with explicit or implicit TLS
+  - WebDAV (Nextcloud, ownCloud, SharePoint, generic servers)
   - Google Drive / OneDrive via in-app browser OAuth
 - **Edit** any connection (host, user, port, password, TLS) from the menu or Preferences
 - Each service has its own color — OneDrive dark blue, Google Drive yellow-orange,
@@ -45,6 +46,8 @@ A sky-blue drive icon appears in the menu bar.
 ## Usage
 1. **Add connection…** → choose the type and fill in the details.
    - SFTP / FTP / FTPS: host, user, port, password (and TLS mode for FTP).
+   - WebDAV: full URL (e.g. `https://cloud.example.com/remote.php/webdav`), user,
+     password and the server type (Nextcloud / ownCloud / SharePoint / generic).
    - Google Drive / OneDrive: click **Connect with browser** and authorize in your browser.
 2. Each connection shows up in the menu with a status dot.
 3. Per-connection submenu: **Mount**, **Unmount**, **Open in Finder**, **Edit…**, **View log**,
@@ -63,6 +66,23 @@ A sky-blue drive icon appears in the menu bar.
   under System Settings → Privacy & Security.
 - Versioning: releases are numbered `0.MMDD` from the build date (e.g. `0.0707` for
   July 7). `package.sh` stamps it automatically — don't edit versions by hand.
+
+## Movistar Cloud / O2 Cloud (Spain)
+
+Movistar Cloud (`micloud.movistar.es`) has **no official WebDAV endpoint or public API**,
+so no app can talk to it directly — the community bridges it with a local proxy that
+translates WebDAV ↔ Movistar's private API:
+
+1. Run [MovistarWebDAVProxy](https://github.com/uniextra/MovistarWebDAVProxy) with Docker
+   (`docker compose up -d`), open its panel at `http://localhost:5000` and link your
+   Movistar account (SMS code). Set `WEBDAV_USER` / `WEBDAV_PASSWORD` in its config.
+2. In SimpleMounter: **Add connection… → WebDAV**, URL `http://localhost:5050`,
+   the user/password you set in the proxy, server type **ownCloud**.
+
+The proxy keeps the Movistar session alive; note Movistar caps single files at 4 GB.
+A native `movistarcloud` backend for rclone is
+[in progress](https://github.com/rclone/rclone/pull/9191) — once it ships, the proxy
+won't be needed.
 
 ## Start at login
 Toggle **Open at login** in Preferences (uses `SMAppService`), or add `SimpleMounter.app`

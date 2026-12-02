@@ -14,6 +14,7 @@ enum Theme {
         case "onedrive": return "cloud"
         case "sftp":     return "server.rack"
         case "ftp":      return "folder.badge.gearshape"
+        case "webdav":   return "globe"
         default:         return "externaldrive"
         }
     }
@@ -27,6 +28,7 @@ enum Theme {
             return NSColor(srgbRed: 0xF5/255.0, green: 0xA6/255.0, blue: 0x23/255.0, alpha: 1)
         case "ftp":      return .systemRed
         case "sftp":     return .systemTeal
+        case "webdav":   return .systemPurple
         default:         return skyBlueNS
         }
     }

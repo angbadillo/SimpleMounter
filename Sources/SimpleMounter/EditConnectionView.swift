@@ -12,6 +12,7 @@ struct EditConnectionView: View {
     @State private var password = ""
     @State private var ftpSecurity: FtpSecurity
     @State private var noCertCheck: Bool
+    @State private var webdavVendor: WebDavVendor
     @State private var errorText: String?
 
     init(manager: RcloneManager, original: Remote, onDone: @escaping () -> Void) {
@@ -20,11 +21,14 @@ struct EditConnectionView: View {
         self.onDone = onDone
         let f = manager.configFields(original.name)
         _name = State(initialValue: original.name)
-        _host = State(initialValue: f["host"] ?? "")
+        // Para WebDAV el "host" del formulario es la URL completa.
+        _host = State(initialValue: original.type == "webdav" ? (f["url"] ?? "")
+                                                              : (f["host"] ?? ""))
         _user = State(initialValue: f["user"] ?? "")
         _port = State(initialValue: f["port"] ?? "")
         _ftpSecurity = State(initialValue: FtpSecurity.from(fields: f))
         _noCertCheck = State(initialValue: f["no_check_certificate"] == "true")
+        _webdavVendor = State(initialValue: WebDavVendor.from(fields: f))
     }
 
     var body: some View {
@@ -44,6 +48,15 @@ struct EditConnectionView: View {
                 Text("\(original.prettyType) accounts only allow renaming here. To re-authorize the account, use “Reconnect”.")
                     .font(.system(size: 12)).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if original.type == "webdav" {
+                Text("Server").font(.system(size: 12)).foregroundColor(.secondary)
+                TextField("URL (https://…)", text: $host).textFieldStyle(.roundedBorder)
+                TextField("Username (optional)", text: $user).textFieldStyle(.roundedBorder)
+                SecureField("Password (empty = keep current)", text: $password)
+                    .textFieldStyle(.roundedBorder)
+                Picker("Server type", selection: $webdavVendor) {
+                    ForEach(WebDavVendor.allCases) { Text($0.label).tag($0) }
+                }
             } else {
                 Text("Server").font(.system(size: 12)).foregroundColor(.secondary)
                 TextField("Host", text: $host).textFieldStyle(.roundedBorder)
@@ -83,8 +96,11 @@ struct EditConnectionView: View {
     }
 
     private func save() {
-        let extra = original.type == "ftp" ? ftpSecurity.options(noCertCheck: noCertCheck) : [:]
-        let r = manager.saveEdit(original: original, newName: name, host: host,
+        var extra: [String: String] = [:]
+        if original.type == "ftp" { extra = ftpSecurity.options(noCertCheck: noCertCheck) }
+        if original.type == "webdav" { extra = ["vendor": webdavVendor.rawValue] }
+        let r = manager.saveEdit(original: original, newName: name,
+                                 host: host.trimmingCharacters(in: .whitespaces),
                                  user: user, port: port, newPassword: password, extra: extra)
         if r.ok { onDone() } else { errorText = r.error ?? "Couldn’t save." }
     }
